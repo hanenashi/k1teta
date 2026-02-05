@@ -1,10 +1,14 @@
 # k1_quickview.py
-# Pixel/Pydroid-friendly Pentax K-1 QuickView (local web app + proxy) WITH Connection Helper.
+# Pentax K-1 QuickView (local web app + proxy)
+# - Works on Win11 (and also Pydroid/Android)
+# - Includes Connection Helper / Tester
+# - DEFAULT SD CARD: sd1 (UI + backend defaults)
 #
-# Steps:
-# 1) Connect phone to K-1 Wi-Fi
-# 2) Run in Pydroid: python k1_quickview.py
-# 3) Open in Chrome: http://127.0.0.1:8787/
+# Run:
+#   py -m pip install requests
+#   py k1_quickview.py
+# Then open:
+#   http://127.0.0.1:8787/
 
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ from urllib.parse import parse_qs, urlparse
 import requests
 
 DEFAULT_CAMERA_IP = "192.168.0.1"
+DEFAULT_SD = "1"  # <-- default is sd1 now
 PORT = 8787
 
 HTML = r"""<!doctype html>
@@ -24,7 +29,7 @@ HTML = r"""<!doctype html>
 <head>
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width,initial-scale=1"/>
-  <title>K-1 QuickView (Phone)</title>
+  <title>K-1 QuickView</title>
   <style>
     body{font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;margin:0;background:#111;color:#ddd}
     header{position:sticky;top:0;background:#181818;padding:10px;border-bottom:1px solid #2a2a2a;display:flex;gap:8px;align-items:center;flex-wrap:wrap;z-index:5}
@@ -44,8 +49,6 @@ HTML = r"""<!doctype html>
     #viewer{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;align-items:center;justify-content:center;flex-direction:column;gap:10px;z-index:10}
     #viewer img{max-width:96vw;max-height:84vh;border-radius:12px;border:1px solid #333}
     #viewer .bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center}
-    .ok{opacity:.95}
-    .bad{opacity:.95}
   </style>
 </head>
 <body>
@@ -54,8 +57,8 @@ HTML = r"""<!doctype html>
   <label>IP <input id="ip" value="192.168.0.1" size="12"/></label>
   <label>Card
     <select id="sd">
-      <option value="1">sd1</option>
-      <option value="2" selected>sd2</option>
+      <option value="1" selected>sd1</option>
+      <option value="2">sd2</option>
     </select>
   </label>
   <label>Limit
@@ -85,11 +88,11 @@ HTML = r"""<!doctype html>
     </div>
 
     <div class="tips">
-      Android survival tips:
+      Win/Android notes:
       <ul>
-        <li>After connecting to K-1 Wi-Fi (no internet), Android may try to switch away. Tap “Stay connected” / “Use this network”.</li>
-        <li>If you see weird failures, temporarily disable VPN / Private DNS.</li>
-        <li>If API calls work but images don’t, the camera may be busy; exit playback/liveview on camera and retry.</li>
+        <li>If you get “connection refused” you’re almost certainly not talking to the camera IP (check the Wi-Fi adapter gateway).</li>
+        <li>On Android, “no internet” Wi-Fi networks may be deprioritized unless you choose “stay connected”.</li>
+        <li>If API works but images fail, the camera might be busy; exit playback/liveview and retry.</li>
       </ul>
     </div>
 
@@ -131,7 +134,7 @@ function apiUrl(path){
   return `${path}?ip=${encodeURIComponent(ip)}&sd=${encodeURIComponent(sd)}&limit=${encodeURIComponent(limit)}`;
 }
 
-async function callJson(path){
+async function callAny(path){
   const url = apiUrl(path);
   logLine(`GET ${url}`);
   const r = await fetch(url);
@@ -140,18 +143,13 @@ async function callJson(path){
     logLine(`FAIL ${r.status}: ${txt}`);
     throw new Error(txt || `HTTP ${r.status}`);
   }
-  try{
-    return JSON.parse(txt);
-  }catch{
-    // Some endpoints return plain text; wrap it.
-    return { raw: txt };
-  }
+  try{ return JSON.parse(txt); }catch{ return { raw: txt }; }
 }
 
 async function refreshGrid(){
   status("Loading list...");
   try{
-    const j = await callJson("/api/list");
+    const j = await callAny("/api/list");
     items = j.items || [];
     status(`OK: ${items.length} JPEG(s)`);
     logLine(`Grid: ${items.length} JPEG(s)`);
@@ -234,41 +232,40 @@ el("auto").addEventListener("change", ()=>{
 // Helper buttons
 el("btnPing").addEventListener("click", async ()=>{
   try{
-    const j = await callJson("/api/ping");
+    const j = await callAny("/api/ping");
     logLine("PING OK: " + (j.raw ?? JSON.stringify(j)));
   }catch{}
 });
 
 el("btnProps").addEventListener("click", async ()=>{
   try{
-    const j = await callJson("/api/props");
+    const j = await callAny("/api/props");
     logLine("PROPS OK (truncated): " + JSON.stringify(j).slice(0, 800));
   }catch{}
 });
 
 el("btnLatest").addEventListener("click", async ()=>{
   try{
-    const j = await callJson("/api/latest");
+    const j = await callAny("/api/latest");
     logLine("LATEST OK: " + JSON.stringify(j).slice(0, 800));
   }catch{}
 });
 
 el("btnRawList").addEventListener("click", async ()=>{
   try{
-    const j = await callJson("/api/raw_photos");
+    const j = await callAny("/api/raw_photos");
     logLine("RAW /v1/photos OK (truncated): " + JSON.stringify(j).slice(0, 800));
   }catch{}
 });
 
 el("btnTestJpg").addEventListener("click", async ()=>{
   try{
-    const j = await callJson("/api/test_jpg");
+    const j = await callAny("/api/test_jpg");
     logLine("TEST JPG: " + JSON.stringify(j));
   }catch{}
 });
 
-// initial
-logLine("Ready. First: connect Pixel to K-1 Wi-Fi, then press Ping.");
+logLine("Ready. Connect to K-1 Wi-Fi, then press Ping.");
 refreshGrid();
 </script>
 </body>
@@ -283,7 +280,6 @@ def _camera_get(ip: str, path: str, params: dict, timeout=(2, 8)) -> requests.Re
 
 def _camera_get_json(ip: str, path: str, params: dict) -> dict:
     r = _camera_get(ip, path, params, timeout=(2, 8))
-    # Some endpoints may return JSON bytes; requests can parse.
     return r.json()
 
 def _camera_get_text(ip: str, path: str, params: dict) -> str:
@@ -301,7 +297,6 @@ def _safe_int(s: str, default: int) -> int:
         return default
 
 def _sort_key(dir_name: str, file_name: str):
-    # Extract trailing 4 digits before extension (IMGP1234.JPG). If missing, push earlier.
     m = re.search(r"(\d{4})(?=\.[A-Za-z0-9]+$)", file_name)
     n = int(m.group(1)) if m else -1
     return (dir_name, n, file_name)
@@ -309,7 +304,7 @@ def _sort_key(dir_name: str, file_name: str):
 def _storage_from_sd(sd: str) -> str:
     sd = sd.strip()
     if sd not in ("1", "2"):
-        sd = "2"
+        sd = DEFAULT_SD
     return f"sd{sd}"
 
 class Handler(BaseHTTPRequestHandler):
@@ -321,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, fmt, *args):
-        # Silence default spam; Pydroid console stays readable.
+        # Keep console clean.
         return
 
     def do_GET(self):
@@ -333,21 +328,18 @@ class Handler(BaseHTTPRequestHandler):
 
         # Common query params
         ip = (qs.get("ip", [DEFAULT_CAMERA_IP])[0]).strip() or DEFAULT_CAMERA_IP
-        sd = (qs.get("sd", ["2"])[0]).strip()
+        sd = (qs.get("sd", [DEFAULT_SD])[0]).strip()
         storage = _storage_from_sd(sd)
 
         # --- Helper endpoints ---
         if u.path == "/api/ping":
             try:
-                # ping often returns JSON or simple text depending on model/firmware.
                 try:
                     j = _camera_get_json(ip, "/v1/ping", {})
-                    out = json.dumps(j).encode("utf-8")
-                    return self._send(200, out, "application/json; charset=utf-8")
+                    return self._send(200, json.dumps(j).encode("utf-8"), "application/json; charset=utf-8")
                 except Exception:
                     t = _camera_get_text(ip, "/v1/ping", {})
-                    out = json.dumps({"raw": t}).encode("utf-8")
-                    return self._send(200, out, "application/json; charset=utf-8")
+                    return self._send(200, json.dumps({"raw": t}).encode("utf-8"), "application/json; charset=utf-8")
             except Exception as e:
                 return self._send(500, (str(e) or "error").encode("utf-8"), "text/plain; charset=utf-8")
 
@@ -373,15 +365,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(500, (str(e) or "error").encode("utf-8"), "text/plain; charset=utf-8")
 
         if u.path == "/api/test_jpg":
-            # Fetch latest info, then try downloading a JPEG (either the latest is JPG, or try a JPG variant)
             try:
                 latest = _camera_get_json(ip, "/v1/photos/latest/info", {"storage": storage})
-                # We don't know exact schema; try a few likely fields.
+
                 dir_name = (
                     latest.get("dir")
                     or latest.get("folder")
                     or latest.get("dirname")
-                    or latest.get("path")
                     or ""
                 )
                 file_name = (
@@ -391,34 +381,21 @@ class Handler(BaseHTTPRequestHandler):
                     or ""
                 )
 
-                # Some firmwares may return a "path" like "102_1026/IMGP0001.JPG"
-                if dir_name and "/" in dir_name and not file_name:
-                    # Unlikely, but handle.
-                    parts = str(dir_name).split("/")
-                    if len(parts) >= 2:
-                        dir_name, file_name = parts[-2], parts[-1]
-
                 if (not dir_name or not file_name) and isinstance(latest.get("path"), str):
                     p = latest["path"].strip("/")
                     if "/" in p:
                         dir_name, file_name = p.split("/", 1)
 
                 if not dir_name or not file_name:
-                    out = {"ok": False, "error": "Could not parse latest dir/file from /v1/photos/latest/info", "latest": latest}
+                    out = {"ok": False, "error": "Could not parse latest dir/file", "latest": latest}
                     return self._send(200, json.dumps(out).encode("utf-8"), "application/json; charset=utf-8")
 
-                # Ensure JPEG filename
                 jpg_name = file_name
                 if not jpg_name.upper().endswith(".JPG"):
                     jpg_name = re.sub(r"\.[A-Za-z0-9]+$", ".JPG", jpg_name)
 
                 data = _camera_get_bytes(ip, f"/v1/photos/{dir_name}/{jpg_name}", {"storage": storage})
-                out = {
-                    "ok": True,
-                    "dir": dir_name,
-                    "file": jpg_name,
-                    "bytes": len(data),
-                }
+                out = {"ok": True, "dir": dir_name, "file": jpg_name, "bytes": len(data)}
                 return self._send(200, json.dumps(out).encode("utf-8"), "application/json; charset=utf-8")
             except Exception as e:
                 out = {"ok": False, "error": str(e) or "error"}
@@ -442,8 +419,7 @@ class Handler(BaseHTTPRequestHandler):
                 if limit > 0 and len(items) > limit:
                     items = items[-limit:]
 
-                out = json.dumps({"items": items}).encode("utf-8")
-                return self._send(200, out, "application/json; charset=utf-8")
+                return self._send(200, json.dumps({"items": items}).encode("utf-8"), "application/json; charset=utf-8")
             except Exception as e:
                 return self._send(500, (str(e) or "error").encode("utf-8"), "text/plain; charset=utf-8")
 
@@ -464,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     srv = HTTPServer(("127.0.0.1", PORT), Handler)
     print(f"[OK] K-1 QuickView running at: http://127.0.0.1:{PORT}/")
-    print("[INFO] Connect Pixel to K-1 Wi-Fi first. If Android complains 'No internet', choose 'Stay connected'.")
+    print("[INFO] Connect to K-1 Wi-Fi first. If Ping fails, your IP is wrong (check Wi-Fi adapter gateway).")
     srv.serve_forever()
 
 if __name__ == "__main__":
